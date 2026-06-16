@@ -1,0 +1,125 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: madar-postgres
+    environment:
+      POSTGRES_USER: madar_user
+      POSTGRES_PASSWORD: madar_password_dev
+      POSTGRES_DB: madar_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./apps/backend/src/migrations/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U madar_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - madar-network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: madar-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - madar-network
+
+  # Backend API
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: madar-backend
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://madar_user:madar_password_dev@postgres:5432/madar_db
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: your_jwt_secret_key_here
+      API_PORT: 5000
+      LOG_LEVEL: debug
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./apps/backend:/app
+      - /app/node_modules
+    command: npm run dev
+    networks:
+      - madar-network
+
+  # Frontend App
+  frontend:
+    build:
+      context: ./apps/frontend
+      dockerfile: Dockerfile
+    container_name: madar-frontend
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_URL: http://localhost:5000
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./apps/frontend:/app
+      - /app/node_modules
+    command: npm run dev
+    networks:
+      - madar-network
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: madar-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./infra/docker/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - madar-network
+
+  # PgAdmin for Database Management
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: madar-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@madar.com
+      PGADMIN_DEFAULT_PASSWORD: admin_password_dev
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - madar-network
+
+networks:
+  madar-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
